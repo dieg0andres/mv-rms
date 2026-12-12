@@ -56,6 +56,19 @@ class RunEventEvidenceTests(Workflow, TestCase):
         self.assertEqual([e['state'] for e in history], ['running', 'unknown', 'failed'])
         self.assertEqual([history[1], history[2]], [unknown, resolved])
 
+    def test_governed_result_policy_does_not_release_partial_event_bytes(self):
+        event = self.send_event('failed', evidence=self.invented_file)
+        plan = self.plan['plan_id']
+        api = f"{self.route}/events/{event['event_id']}/evidence"
+        page = reverse('rms-run-event-evidence', args=[plan, self.plan['plan_version_id'], self.run_id, event['event_id']])
+        with self.settings(RMS_SYNTHETIC_STAGE_GATES={plan: {'custody': {'enabled': True}}}):
+            for url in [api, page, page + '?download=1']:
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, 404)
+                self.assertNotIn(b'invented partial observation', response.content)
+                self.assertNotIn(self.invented_file['content_base64'].encode(), response.content)
+            self.assertIn('partial_evidence', self.client.get(self.route).json()['events'][0])
+
     def test_exact_failed_evidence_is_readable_in_scope_and_roles_are_checked_before_lookup(self):
         terminal = self.send_event('failed', evidence=self.invented_file)
         path = f"{self.route}/events/{terminal['event_id']}/evidence"

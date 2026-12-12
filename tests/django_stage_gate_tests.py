@@ -101,6 +101,9 @@ class StageGateTests(django_intake_tests.ScreenedReaders, TestCase):
             self.assertEqual(replay.content, freeze.content)
             self.denied(self.command("release", 3), code="invalid_transition")
             history = self.client.get(self.api, **self.headers["founder_viewer"]).json()
+        for record in (release.json(), replay.json(), history):
+            self.assertIs(record["synthetic_history_only"], True)
+            self.assertIs(record["dispatch_authorized"], False)
         first, second, impact = history["events"]
         self.assertEqual(history["recorded_state"], "invalidated")
         self.assertEqual(first["authority"]["digest"], self.command()["authority"]["digest"])
@@ -180,6 +183,22 @@ class StageGateTests(django_intake_tests.ScreenedReaders, TestCase):
             self.assertEqual(self.post(self.command()).status_code, 404)
         with self.assertRaises(ResourceNotFound):
             read_gate(actor=self.editor, **args)
+
+    def test_fixture_cannot_restore_revoked_case_or_plan_on_read_or_replay(self):
+        self.prepare()
+        with self.fixture_settings():
+            self.assertEqual(self.post(self.command()).status_code, 201)
+            for key in ("plans", "cases", "hypotheses"):
+                self.refresh_scope()
+                self.readers.grants[str(self.editor.pk)][key] = []
+                self.readers.allow()
+                with self.subTest(revoked=key):
+                    for route in (self.browser, self.api):
+                        response = self.client.get(route, **self.headers["editor"])
+                        self.assertEqual(response.status_code, 404)
+                        self.assertNotIn(self.hypothesis_version.encode(), response.content)
+                    self.assertEqual(self.post(self.command()).status_code, 404)
+                    self.assertEqual(self.post(self.command("release", 1), key="blocked-release").status_code, 404)
 
     def test_authenticated_normal_browser_workflow_and_csrf(self):
         self.prepare()

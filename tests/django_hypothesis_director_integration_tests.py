@@ -142,7 +142,7 @@ class DirectorIntegrationTests(SimpleTestCase):
         self.addCleanup(fixture.doCleanups)
         seed = fixture.factory.get("/hypotheses/new")
         token = get_token(seed)
-        for origin, status in (("https://private.example.invalid:4443", 303), ("https://other.example.invalid:4443", 403)):
+        for origin, status in (("https://private.example.invalid:4443", 201), ("https://other.example.invalid:4443", 403)):
             data = {**flatten_input(fixture.create_payload()), "csrfmiddlewaretoken": token, "idempotency_key": "invented-origin-check"}
             request = fixture.factory.post("/hypotheses/new", data, HTTP_HOST="localhost", HTTP_ORIGIN=origin)
             request._dont_enforce_csrf_checks = False
@@ -151,7 +151,10 @@ class DirectorIntegrationTests(SimpleTestCase):
             with self.subTest(origin=origin), patch.object(hypothesis_services, "create_hypothesis", return_value=StoredResponse(201, json.dumps(fixture.record).encode())) as save:
                 response = resolve(request.path).func(request)
                 self.assertEqual(response.status_code, status)
-                self.assertEqual(save.called, status == 303)
+                self.assertEqual(save.called, status == 201)
+                if save.called:
+                    self.assertIs(save.call_args.kwargs["scoped"], True)
+                    self.assertNotIn("Location", response)
 
     @override_settings(RMS_DEPLOYED_COMMIT="a" * 40)
     def test_navigation_uses_the_validated_runtime_release_identity(self):

@@ -5,10 +5,11 @@ from django.urls import reverse
 from django.utils import timezone
 
 from .dashboard_projection import CaseSummary, PipelineSnapshot, SyntheticLedgerSnapshot, Watermark
-from .hypothesis_models import ResearchAssociation
+from .hypothesis_models import AUTHORITY_REFERENCE, ResearchAssociation
 from .intake_models import ResearchIntakeVersion
 from .rr14_scope import ReadScope
-from .run_assurance_models import RunDecision, USABLE_REVIEWS
+from .rr14_projection import read_saved_origins
+from .services import ServiceError
 from .run_attempt_models import RunAttempt
 from .run_result_models import RunLifecycleEvent
 
@@ -20,19 +21,30 @@ def saved_dashboard(actor):
     stamp = Watermark("Saved RMS records", "Synthetic", "Private workspace", timezone.now(), "current")
     plans = scope.plans()
     runs = RunAttempt.objects.filter(plan_version__in=plans)
-    decisions = RunDecision.objects.filter(
-        result__run__in=runs, result__version=1, sequence=1,
-        disposition="close_rejected", review__outcome__in=USABLE_REVIEWS,
+    closed = ResearchIntakeVersion.objects.filter(
+        state="early_closed", version=F("record__latest_version"), record__synthetic=True,
+        classification="synthetic", authority_reference=AUTHORITY_REFERENCE,
+        idea_version__synthetic=True, idea_version__idea__synthetic=True, idea_version__idea_id=F("record__idea_id"),
+        family_binding__kind="IdeaFamily", family_binding__classification="synthetic",
+        family_binding__authority_reference=AUTHORITY_REFERENCE, family_binding__family_version__in=scope.families(),
+        family_binding__idea_version_id=F("idea_version_id"), investigation_version__isnull=True,
     )
-    closed = ResearchIntakeVersion.objects.filter(state="early_closed", version=F("record__latest_version"))
     try:
         pipeline = PipelineSnapshot(stamp, tuple(_cases(scope)))
-        activity = SyntheticLedgerSnapshot(stamp, runs.count())
-        closures = SyntheticLedgerSnapshot(stamp, closed.count() + decisions.count())
+        attempted = plans.filter(pk__in=runs.values("plan_version_id")).select_related("record")
+        attempts = decisions = 0
+        for plan in attempted:
+            saved = read_saved_origins(actor=actor, plan_id=plan.record.public_id, plan_version_id=plan.public_id)
+            attempts += saved["activity_trials"]["count"]
+            decisions += saved["early_closures"]["count"]
+        intake_count = closed.count()
+        activity = SyntheticLedgerSnapshot(stamp, attempts)
+        closures = SyntheticLedgerSnapshot(stamp, intake_count + decisions)
         recent = list(_recent(runs))
-    except DatabaseError:
+    except (DatabaseError, ServiceError):
         return {"workspace_unavailable": True}
-    return {"pipeline": pipeline, "recent_runs": recent, "saved_ledgers": (activity, closures)}
+    return {"pipeline": pipeline, "recent_runs": recent, "saved_ledgers": (activity, closures),
+            "intake_closures": intake_count, "result_closures": decisions}
 
 
 def _cases(scope):

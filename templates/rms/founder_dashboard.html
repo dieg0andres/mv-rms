@@ -17,6 +17,8 @@
   <h2 id="recent-heading">Recent runs</h2>
   {% if workspace_unavailable %}<p>Run history is unavailable.</p>
   {% else %}
+  <p>Across visible synthetic records, {{ intake_closures }} early closures came from screening and
+    {{ result_closures }} from reviewed results. These counts earn no real validation credit.</p>
   <ul class="latest-list">
     {% for run in recent_runs %}
     <li><div><small>{{ run.created|date:"M j, Y H:i T" }}</small><a href="{{ run.url }}">{{ run.label }}</a></div>

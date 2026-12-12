@@ -67,9 +67,16 @@ def _event_render(event):
     return rendered
 
 
+@transaction.atomic
 def read_event_evidence(*, actor, plan_id, version_id, run_id, event_id):
+    from .custody_services import _custody_plan
+    from .research_context_common import lock_lineage
     require_actor(actor)
+    lock_lineage()
     run = _run(actor, plan_id, version_id, run_id)
+    # A result export never authorizes a separate failed-attempt attachment.
+    if _custody_plan(plan_id):
+        raise ResourceNotFound
     try:
         event = run.lifecycle_events.select_related('previous_event').get(public_id=event_id)
     except RunLifecycleEvent.DoesNotExist as exc:
@@ -189,11 +196,7 @@ def get_result_version(*, actor, plan_id, version_id, run_id, result_version_id)
 def read_result(*, artifact=False, **context):
     if artifact:
         from .custody_services import read_result_artifact
-        from .hypothesis_validation import HypothesisValidationError
-        try:
-            return read_result_artifact(**context)
-        except HypothesisValidationError as error:
-            raise ResourceNotFound from error
+        return read_result_artifact(**context)
     return _result_render(get_result_version(**context), detail=True)
 
 

@@ -5,6 +5,8 @@ from rest_framework.response import Response
 
 from . import run_result_services as services
 from .run_api import RunsApi
+from .hypothesis_validation import HypothesisValidationError
+from .services import ResourceNotFound
 from .test_plan_services import _error
 
 
@@ -26,7 +28,10 @@ class RunResultApi(RunsApi):
         if self.action == 'results':
             return Response(services.list_results(**context, offset=request.query_params.get('offset', '0')))
         if self.action in ('result', 'artifact'):
-            return Response(services.read_result(**context, artifact=self.action == 'artifact'))
+            try:
+                return Response(services.read_result(**context, artifact=self.action == 'artifact'))
+            except HypothesisValidationError as error:
+                raise ResourceNotFound from error
         self.http_method_not_allowed(request)
 
     def post(self, request, **context):

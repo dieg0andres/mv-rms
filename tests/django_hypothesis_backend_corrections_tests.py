@@ -44,7 +44,7 @@ class JSONTransportCorrections(DatabaseFreeCase):
                 with self.subTest(media_type=media_type):
                     response = self.invoke(json.dumps(payload), media_type, user)
                     self.assertEqual(response.status_code, 201)
-                    create.assert_called_with(actor=user, idempotency_key="invented-key", payload=payload)
+                    create.assert_called_with(actor=user, idempotency_key="invented-key", payload=payload, scoped=True)
 
     def test_malformed_json_and_unsupported_media_fail_without_service_calls(self):
         original = hypothesis_api.RESOURCES["hypotheses"]

@@ -111,14 +111,14 @@ crypto "$source_db"
 grants "$source_db" 0007_test_plan_history_guards
 historic_check "$runtime" "$source_db" seed > "$out/plan.json"
 snapshot "$source_db" baseline > "$out/before.tsv"
-manage migrate rms 0008 --noinput --verbosity 0
+manage migrate rms 0008_run_attempts --noinput --verbosity 0
 grants "$source_db" 0008_run_attempts
 check "$runtime" "$source_db" readiness 503
 snapshot "$source_db" baseline > "$out/after-0008.tsv"
 cmp "$out/before.tsv" "$out/after-0008.tsv"
 run=$(historic_check "$runtime" "$source_db" register "$out/plan.json")
 snapshot "$source_db" all | grep -E '^rms_(runattempt|idempotencyrecord)\|' > "$out/registration-before.tsv"
-manage migrate rms 0009 --noinput --verbosity 0
+manage migrate rms 0009_run_results --noinput --verbosity 0
 grants "$source_db" 0009_run_results
 snapshot "$source_db" baseline > "$out/after-0009.tsv"
 # Registration legitimately adds an idempotency receipt; compare everything else.
@@ -128,17 +128,19 @@ cmp "$out/registration-before.tsv" "$out/registration-after.tsv"
 historic_check "$runtime" "$source_db" results "$out/plan.json" "$run" "$owner" > "$out/replay.json"
 check "$runtime" "$source_db" readiness 503
 snapshot "$source_db" pre_assurance > "$out/before-0010.tsv"
-manage migrate rms 0010 --noinput --verbosity 0
+manage migrate rms 0010_run_assurance --noinput --verbosity 0
 grants "$source_db" 0010_run_assurance
 snapshot "$source_db" pre_assurance > "$out/after-0010.tsv"
 cmp "$out/before-0010.tsv" "$out/after-0010.tsv"
 check "$runtime" "$source_db" readiness 503
 historic_check "$runtime" "$source_db" assurance "$out/replay.json" "$owner" > "$out/assurance.json"
 before_evidence "$source_db" > "$out/before-0011.tsv"
-manage migrate rms 0011 --noinput --verbosity 0
+manage migrate rms 0011_run_event_evidence --noinput --verbosity 0
 grants "$source_db" 0011_run_event_evidence
 before_evidence "$source_db" > "$out/after-0011.tsv"
 cmp "$out/before-0011.tsv" "$out/after-0011.tsv"
+manage migrate rms 0012_research_workspace --noinput --verbosity 0
+grants "$source_db" 0012_research_workspace
 export RMS_RR14_SCOPE_FILE="$out/source-scope.json"
 check "$owner" "$source_db" scope "$out/plan.json" > "$RMS_RR14_SCOPE_FILE"
 check "$runtime" "$source_db" readiness 200
@@ -149,7 +151,7 @@ snapshot "$source_db" all > "$out/source.tsv"
 SECONDS=0
 "$bin/pg_restore" -w --single-transaction --exit-on-error --no-owner --no-acl -U "$owner" -d "$restore_db" "$out/synthetic.dump"
 crypto "$restore_db"
-grants "$restore_db" 0011_run_event_evidence
+grants "$restore_db" 0012_research_workspace
 inventory "$restore_db" > "$out/restore-inventory.tsv"
 cmp "$out/source-inventory.tsv" "$out/restore-inventory.tsv"
 snapshot "$restore_db" all > "$out/restore.tsv"
@@ -160,4 +162,4 @@ cmp "$out/source-scope.json" "$RMS_RR14_SCOPE_FILE"
 check "$runtime" "$restore_db" restore "$out/plan.json" "$out/replay.json" "$owner"
 check "$runtime" "$restore_db" assurance_restore "$out/assurance.json" "$owner"
 check "$runtime" "$restore_db" event_evidence_restore "$out/event-evidence.json"
-printf 'PASS PostgreSQL 17: 0007 -> 0008 registration -> 0009 results -> 0010 assurance -> 0011 event evidence; restore+grants+verification %ss\n' "$SECONDS"
+printf 'PASS PostgreSQL 17: 0007 -> 0008 registration -> 0009 results -> 0010 assurance -> 0011 event evidence -> 0012 workspace, restore+grants+verification %ss\n' "$SECONDS"

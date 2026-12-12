@@ -107,7 +107,7 @@ class ClassificationFrontendTests(SimpleTestCase):
             self.assertEqual(controls[path], value)
         self.assertIn(self.classification["from"]["version_id"], self.render(response))
 
-    def test_correction_success_api_browser_payload_parity_and_exact_redirect(self):
+    def test_correction_success_api_browser_payload_parity_and_scoped_receipt(self):
         payload = revision_snapshot("classification", self.classification)
         payload["correction_reason"] = "Invented next correction"
         stored = StoredResponse(201, json.dumps(self.classification).encode())
@@ -120,9 +120,11 @@ class ClassificationFrontendTests(SimpleTestCase):
             api = hypothesis_api.ResearchRecordView.as_view(resource="idea-family-associations", action="correction")(request, record_id=self.identity)
             self.assertEqual(save.call_args.kwargs, browser_args)
         self.assertEqual(validate_request("IdeaFamilyCorrection", browser_args["payload"]), validate_request("IdeaFamilyCorrection", payload))
-        self.assertEqual(response.status_code, 303)
+        self.assertIs(browser_args["scoped"], True)
+        self.assertEqual(response.status_code, 201)
         self.assertEqual(api.status_code, 201)
-        self.assertEqual(response["Location"], "/idea-family-associations/" + self.identity + "/versions/2")
+        self.assertNotIn("Location", response)
+        self.assertNotIn(self.identity, self.render(response))
 
     def test_correction_conflict_and_validation_keep_losing_input_and_focus(self):
         payload = revision_snapshot("classification", self.classification)

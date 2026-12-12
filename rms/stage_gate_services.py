@@ -6,7 +6,7 @@ from django.conf import settings
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from . import test_plan_models as plans
+from .run_attempt_services import _version
 from .intake_models import IntakeHypothesisBinding
 from .intake_services import authorize_hypothesis_intake
 from .research_context_common import Forbidden, StaleVersion, execute_event, field_error, require_actor, wire
@@ -15,6 +15,7 @@ from .services import ResourceNotFound
 from .stage_gate_models import SyntheticGateEvent
 from .test_plan_services import digest
 
+HISTORY_ONLY = {"synthetic_history_only": True, "dispatch_authorized": False}
 POLICY = "fixture:MAU-168:v1"
 TRANSITIONS = {"freeze": ((None,), "frozen"), "release": (("frozen",), "released"),
                "invalidate": (("frozen", "released"), "invalidated")}
@@ -86,16 +87,6 @@ def can_write_gate(*, actor, plan_id):
     return True
 
 
-def _plan(plan_id, version_id):
-    try:
-        return plans.TestPlanVersion.objects.select_related("record").get(
-            public_id=version_id, record__public_id=plan_id, record__synthetic=True,
-            classification="synthetic", authority_reference=plans.AUTHORITY_REFERENCE,
-        )
-    except plans.TestPlanVersion.DoesNotExist as error:
-        raise ResourceNotFound from error
-
-
 def _intake(actor, plan):
     if plan.version != plan.record.latest_version:
         raise StaleVersion
@@ -160,20 +151,20 @@ def _serialize(event):
 
 def read_gate(*, actor, plan_id, version_id):
     _access(actor=actor, plan_id=plan_id)
-    plan = _plan(plan_id, version_id)
+    plan = _version(actor, plan_id, version_id)
     events = list(SyntheticGateEvent.objects.filter(plan_version=plan).select_related("predecessor", "intake_version").order_by("sequence"))
     last = events[-1] if events else None
-    return {"plan_version_id": plan.public_id, "sequence": last.sequence if last else 0,
+    return {**HISTORY_ONLY, "plan_version_id": plan.public_id, "sequence": last.sequence if last else 0,
             "recorded_state": last.recorded_state if last else "unrecorded", "events": [_serialize(event) for event in events]}
 
 
 def record_gate(*, actor, plan_id, version_id, idempotency_key, payload):
     _access(actor=actor, plan_id=plan_id, write=True)
-    _plan(plan_id, version_id)
+    _version(actor, plan_id, version_id)
 
     def operation(values):
         fixture = _access(actor=actor, plan_id=plan_id, write=True)
-        plan = _plan(plan_id, version_id)
+        plan = _version(actor, plan_id, version_id)
         last = SyntheticGateEvent.objects.filter(plan_version=plan).order_by("-sequence").first()
         sequence = last.sequence if last else 0
         if sequence != values["expected_sequence"]:
@@ -207,7 +198,7 @@ def record_gate(*, actor, plan_id, version_id, idempotency_key, payload):
             recorded_state=after, authority=authority, rights=rights, impact_reason=values.get("reason", ""),
             actor_id=str(actor.pk), recorded_at=now,
         )
-        return 201, {"stable_id": plan.public_id, "event_id": event.public_id, "sequence": event.sequence,
+        return 201, {**HISTORY_ONLY, "stable_id": plan.public_id, "event_id": event.public_id, "sequence": event.sequence,
                      "recorded_state": event.recorded_state}
 
     return execute_event(actor=actor, idempotency_key=idempotency_key, payload=payload, request_name="SyntheticGate",

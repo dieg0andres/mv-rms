@@ -14,6 +14,7 @@ from .models import Idea, IdeaVersion, SourceVersion
 from .research_context_common import Forbidden, StaleVersion, append, endpoint, envelope, execute_event, field_error, require_actor, resolve, visible
 from .research_context_services import assessment_read, association, edge
 from .services import ResourceNotFound
+from .rr14_scope import authoring_scope, read_one
 
 PRIORITY = (
     "economic_rationale", "falsifiability", "material_distinctness", "information_value",
@@ -139,8 +140,29 @@ def _idea(stable_id):
         raise ResourceNotFound from error
 
 
+def _check_scope(scope, family_id, case_id):
+    if scope is None:
+        return
+    read_one(scope.families(), public_id=family_id)
+    if case_id:
+        case = read_one(scope.cases(), public_id=case_id)
+        prior = edge(case, "PriorResearchInvestigation").assessment_version
+        read_one(scope.assessments(), pk=prior.pk)
+
+
 def save_intake(*, actor, idea_id, idempotency_key, payload):
     _require_intake_editor(actor)
+    scope = authoring_scope(actor, required=False)
+
+    def validate(name, data):
+        values = validate_intake(name, data)
+        _check_scope(scope, values["family_version_id"], values.get("investigation_version_id"))
+        if scope is not None:
+            # Recheck prior lineage before returning even an idempotent receipt.
+            for old in visible(ResearchIntakeVersion).filter(record__idea__idea_id=idea_id):
+                _check_scope(scope, old.family_binding.family_version.public_id,
+                             old.investigation_version.public_id if old.investigation_version_id else None)
+        return values
 
     def operation(values):
         idea = _idea(idea_id)
@@ -204,7 +226,7 @@ def save_intake(*, actor, idea_id, idempotency_key, payload):
                                                   fields=narrative, rights_reference=rights[0], rights_expires_at=rights[1])
         return 201, {"stable_id": identity.public_id, "version_id": saved.public_id, "version": saved.version}
     return execute_event(actor=actor, idempotency_key=idempotency_key, payload=payload, request_name="Intake",
-                         path=f"/api/v1/ideas/{idea_id}/intake", operation=operation, validate=validate_intake)
+                         path=f"/api/v1/ideas/{idea_id}/intake", operation=operation, validate=validate)
 
 
 def _check_progress(item):
@@ -287,9 +309,14 @@ def read_intake(*, actor, idea_id):
     if identity is None:
         return {"results": [], "latest_version": 0}
     results = []
+    scope = authoring_scope(actor, required=False)
     versions = list(visible(ResearchIntakeVersion).filter(record=identity).order_by("version"))
     for index, item in enumerate(versions):
         case = item.investigation_version
+        _check_scope(scope, item.family_binding.family_version.public_id, case.public_id if case else None)
+        downstream = item.hypothesis_bindings.select_related("hypothesis_version__record")
+        if scope is not None:
+            downstream = downstream.filter(hypothesis_version__in=scope.hypotheses())
         sources = []
         for row in item.source_assessments.select_related("contribution__source_version").order_by("contribution__position"):
             source = row.contribution.source_version
@@ -302,7 +329,7 @@ def read_intake(*, actor, idea_id):
                         "prior_research": endpoint(edge(case, "PriorResearchInvestigation").assessment_version) if case else None,
                         "fields": item.fields, "source_assessments": sources, "credit": False,
                         "superseded_by": versions[index + 1].public_id if index + 1 < len(versions) else None,
-                        "downstream_hypotheses": [endpoint(row.hypothesis_version) for row in item.hypothesis_bindings.select_related("hypothesis_version__record")]})
+                        "downstream_hypotheses": [endpoint(row.hypothesis_version) for row in downstream]})
     return {"results": results, "latest_version": identity.latest_version}
 
 

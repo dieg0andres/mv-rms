@@ -12,6 +12,7 @@ from rest_framework.parsers import FormParser
 
 from . import run_result_services as services
 from .custody_views import may_access
+from .hypothesis_validation import HypothesisValidationError
 from .navigation_views import service_failure
 from .permissions import has_rms_write_access
 from .run_workflow_forms import EventForm, ReconciliationForm, ResultForm, RetryForm
@@ -165,6 +166,8 @@ class RunEvidencePage(RunWorkflowPage):
                 record_label = 'Result details'
                 title = 'Result evidence'
                 identity = evidence['manifest']['watermark']['result_version_id']
+        except HypothesisValidationError:
+            return service_failure(self, request, ResourceNotFound())
         except ServiceError as error:
             return service_failure(self, request, error)
         except DatabaseError:

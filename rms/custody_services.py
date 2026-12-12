@@ -38,7 +38,11 @@ def custody_access(actor, plan_id, *, write=False):
 
 def _custody_plan(plan_id):
     fixture = _mapping(_mapping(getattr(settings, 'RMS_SYNTHETIC_STAGE_GATES', None)).get(plan_id))
-    return 'custody' in fixture or CustodyEvent.objects.filter(
+    from .stage_gate_models import SyntheticGateEvent
+    # Removing the fixture cannot turn a recorded gate or custody history into open access.
+    return bool(fixture) or SyntheticGateEvent.objects.filter(
+        plan_version__record__public_id=plan_id,
+    ).exists() or CustodyEvent.objects.filter(
         result__run__plan_version__record__public_id=plan_id,
     ).exists()
 

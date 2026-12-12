@@ -292,7 +292,12 @@ class IntakeTests(ScreenedReaders, TestCase):
         with self.grant(expires_at=(timezone.now() - timedelta(minutes=1)).isoformat()):
             self.assertEqual(self.post(self.payload()).status_code, 400)
         with self.grant():
-            self.assertEqual(self.post(self.payload() | {"investigation_version_id": malformed_case}).status_code, 400)
+            request = self.payload() | {"investigation_version_id": malformed_case}
+            self.assertEqual(self.post(request).status_code, 404)
+            case_id = InvestigationVersion.objects.get(public_id=malformed_case).record.public_id
+            self.readers.grants[str(self.editor.pk)]["cases"].append(case_id)
+            self.readers.allow()
+            self.assertEqual(self.post(request).status_code, 400)
             self.assertEqual(self.post(self.payload() | {"source_assessments": {}}).status_code, 400)
             self.assertEqual(self.post(self.payload(), role="founder_viewer").status_code, 403)
             with self.assertRaises(Forbidden):
@@ -302,6 +307,15 @@ class IntakeTests(ScreenedReaders, TestCase):
                 fetch.assert_not_called()
         self.assertEqual(IdempotencyRecord.objects.count(), baseline)
         self.assertFalse(ResearchIntakeVersion.objects.exists())
+
+    def test_revoked_case_hides_intake_history_and_replay(self):
+        with self.grant():
+            self.assertEqual(self.post(self.payload()).status_code, 201)
+            self.readers.grants[str(self.editor.pk)]["cases"] = []
+            self.readers.allow()
+            for response in (self.client.get(self.url, **self.headers["editor"]), self.post(self.payload())):
+                self.assertEqual(response.status_code, 404)
+                self.assertNotIn(self.case.encode(), response.content)
 
     def test_browser_closure_and_history(self):
         auth = self.headers["editor"]

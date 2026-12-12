@@ -750,20 +750,10 @@ class RecordEditorPage(ConnectedPage):
 
     def render_form(self, request, schema, submitted, *, record_id=None, idea=None, issues=(), status=200, conflict=False, notice=None, request_key=None, classification=None, read_references=True):
         correction = record_id is not None
-        if correction and request.method == "POST":
-            identity = {RESOURCES[self.kind]["id"]: record_id}
-            try:
-                latest = shared_service(self.kind, "get", actor=request.user, **identity)
-                try:
-                    expected = int(submitted.get("/expected_latest_version", ""))
-                except (TypeError, ValueError):
-                    expected = None
-                if expected is not None and 0 < expected < latest["version"]:
-                    shared_service(self.kind, "get", actor=request.user, **identity, version=expected)
-            except (SchemaUnavailable, DatabaseError):
-                return TemplateResponse(request._request, "rms/service_unavailable.html", status=503)
-            except ServiceError as error:
-                return service_failure(self, request, error)
+        # Re-render only the caller's input on a failed save. A second read can
+        # expose unrelated metadata, mask the original status or lose the draft.
+        if request.method == "POST" and status >= 400:
+            read_references = False
         context_groups = research_context_groups(schema)[:2] if self.kind == "hypothesis" and not correction else []
         groups = form_groups(schema, self.kind, correction)
         if not read_references:
@@ -816,10 +806,13 @@ class RecordEditorPage(ConnectedPage):
                 submitted.pop("confirm_first_family", None)
                 notice = "Exact classification selected in the unfinished draft. No Hypothesis save is confirmed; review the binding before saving."
             return self.render_form(request, schema, submitted, classification=record, notice=notice, request_key=submitted.get("idempotency_key"))
-        except (SchemaUnavailable, DatabaseError):
-            return TemplateResponse(request._request, "rms/service_unavailable.html", status=503)
-        except ServiceError as error:
-            return service_failure(self, request, error)
+        except (SchemaUnavailable, DatabaseError, ServiceError) as error:
+            status = 404 if isinstance(error, ResourceNotFound) else getattr(error, "http_status", 503)
+            if status in (401, 403):
+                return service_failure(self, request, error)
+            return self.render_form(request, schema, submitted, status=status, read_references=False,
+                                    request_key=submitted.get("idempotency_key"),
+                                    issues=[{"path": "", "message": "Classification unavailable. Your draft is unchanged."}])
         except Exception as error:
             if not hasattr(error, "issues"):
                 raise
@@ -865,7 +858,9 @@ class RecordEditorPage(ConnectedPage):
             return self.render_form(request, schema, submitted, record_id=record_id, status=503, request_key=submitted.get("idempotency_key"), issues=[{"path": "", "message": "The save outcome could not be confirmed. Input and the original request key remain below. Retry the unchanged request before editing to retrieve its server result."}])
         except ServiceError as error:
             if isinstance(error, ResourceNotFound):
-                return service_failure(self, request, error)
+                return self.render_form(request, schema, submitted, record_id=record_id, status=404, read_references=False,
+                                        request_key=request.headers.get("Idempotency-Key") or submitted.get("idempotency_key"),
+                                        issues=[{"path": "", "message": "A required record is unavailable. Check your draft."}])
             if getattr(error, "http_status", None) in (401, 403):
                 return service_failure(self, request, error)
             status = getattr(error, "http_status", 409)
