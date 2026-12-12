@@ -10,11 +10,17 @@ from .hypothesis_models import (
 )
 from .hypothesis_validation import draft_completeness
 from .models import IdeaVersion
+from .intake_models import IntakeHypothesisBinding
+from .intake_services import authorize_hypothesis_intake
 from .research_context_common import (
     append, change_paths, check_expected, endpoint, envelope, execute_write,
-    field_error, latest, paginated, record_links, require_actor, resolve, visible,
+    field_error, latest, paginated, record_links, require_actor, require_version, resolve, visible,
 )
-from .research_context_services import association, association_read, edge
+from .research_context_services import (
+    _scoped_history, association, association_read, check_case_context,
+    check_classification_context, correction_target, edge,
+)
+from .rr14_scope import ReadScope, read_one
 
 
 def resolve_context(payload):
@@ -114,7 +120,7 @@ def record_upstream_impacts(kind, newer, *, actor):
                 add_impact(item, kind, pinned, newer, actor=actor)
 
 
-def hypothesis_read(item):
+def hypothesis_read(item, *, scope=None):
     origin = edge(item, "IdeaHypothesis")
     case_edge = edge(item, "HypothesisInvestigation")
     case = case_edge.investigation_version
@@ -124,20 +130,27 @@ def hypothesis_read(item):
     for impact in item.correction_impacts.order_by("created_at", "public_id"):
         for kind in ("source", "idea", "family", "investigation", "assessment", "association"):
             if getattr(impact, f"newer_{kind}_id") is not None:
-                notices.append({"code": "review_needed", "pinned": endpoint(getattr(impact, f"pinned_{kind}")),
-                                "newer": endpoint(getattr(impact, f"newer_{kind}")), "impact_version_id": impact.public_id})
+                pinned, newer = getattr(impact, f"pinned_{kind}"), getattr(impact, f"newer_{kind}")
+                if scope is None or (scope.allows(pinned) and scope.allows(newer)):
+                    notices.append({"code": "review_needed", "pinned": endpoint(pinned),
+                                    "newer": endpoint(newer), "impact_version_id": impact.public_id})
+    report_visible = scope is None or scope.assessments().filter(pk=assessment_edge.assessment_version_id).exists()
+    classification = origin.idea_family_version
+    classification_visible = scope is None or scope.classifications().filter(pk=classification.pk).exists()
+    screening = IntakeHypothesisBinding.objects.filter(hypothesis_version=item).select_related("intake_version").first()
     return {
-        **envelope(item), "hypothesis_id": item.record.public_id, "hypothesis_version_id": item.public_id,
+        **({"intake_version_id": screening.intake_version.public_id} if screening else {}),
+        **envelope(item, scope=scope), "hypothesis_id": item.record.public_id, "hypothesis_version_id": item.public_id,
         "status": "draft", "fields": item.fields, **draft_completeness(item.fields),
         "origin": {"idea": endpoint(origin.idea_version), "association": association_read(origin),
                    "sources": [{"source": endpoint(c.source_version), "contribution_version_id": c.contribution_id}
                                for c in origin.idea_version.contributions.select_related("source_version", "source_version__source").order_by("position")]},
         "research_context": {
             "investigation": endpoint(case), "family": endpoint(family_edge.family_version),
-            "assessment": endpoint(assessment_edge.assessment_version),
-            "idea_family_association": association_read(origin.idea_family_version),
+            "assessment": endpoint(assessment_edge.assessment_version) if report_visible else None,
+            "idea_family_association": association_read(classification, scope=scope) if classification_visible else None,
             "investigation_family_association": association_read(family_edge),
-            "investigation_assessment_association": association_read(assessment_edge),
+            "investigation_assessment_association": association_read(assessment_edge) if report_visible else None,
             "hypothesis_investigation_association": association_read(case_edge),
         },
         "upstream_notices": notices, "links": {
@@ -145,27 +158,69 @@ def hypothesis_read(item):
             "origin_idea_history": reverse("idea-history", kwargs={"idea_id": origin.idea_version.idea.idea_id}),
             "investigation": record_links("investigations", case)["self"],
             "family": record_links("research-families", family_edge.family_version)["self"],
-            "assessment": f"/api/v1/prior-research-assessments/{assessment_edge.assessment_version.record.public_id}/versions/{assessment_edge.assessment_version.version}",
+            "assessment": f"/api/v1/prior-research-assessments/{assessment_edge.assessment_version.record.public_id}/versions/{assessment_edge.assessment_version.version}" if report_visible else None,
         },
     }
 
 
-def create_hypothesis(*, actor, idempotency_key, payload):
+def _screening(actor, payload, predecessor=None):
+    idea, case, classified = resolve_context(payload)
+    intake = authorize_hypothesis_intake(actor=actor, version_id=payload.get("intake_version_id"),
+                                         idea=idea, case=case, binding=classified, predecessor=predecessor)
+    return idea, case, classified, intake
+
+
+def _bind_screening(item, intake):
+    if intake:
+        IntakeHypothesisBinding.objects.create(hypothesis_version=item, intake_version=intake)
+
+
+def guard_hypothesis_context(scope, proposal):
+    resolve(IdeaVersion, proposal['originating_idea_version_id'])
+    case = read_one(scope.cases(), public_id=proposal['investigation_version_id'])
+    check_case_context(scope, case)
+    binding = proposal['idea_family_binding']
+    if binding['mode'] == 'existing':
+        classified = read_one(scope.classifications(), public_id=binding['association_version_id'])
+        check_classification_context(scope, classified)
+    else:
+        read_one(scope.case_families(), public_id=binding['family_version_id'])
+
+
+def check_hypothesis_context(scope, item):
+    origin = edge(item, 'IdeaHypothesis')
+    resolve(IdeaVersion, origin.idea_version.idea_version_id)
+    classified = origin.idea_family_version
+    require_version(scope.classifications(), classified)
+    check_classification_context(scope, classified)
+    case = edge(item, 'HypothesisInvestigation').investigation_version
+    require_version(scope.cases(), case)
+    check_case_context(scope, case)
+
+
+def create_hypothesis(*, actor, idempotency_key, payload, scoped=False):
     def operation(p):
-        idea, case, classified = resolve_context(p)
+        idea, case, classified, intake = _screening(actor, p)
         record = Hypothesis.objects.create()
         item = append(HypothesisVersion, actor=actor, record=record, fields=p["fields"])
         bind_context(actor=actor, payload=p, idea=idea, case=case, classified=classified, item=item)
+        _bind_screening(item, intake)
         record_initial_impacts(item, actor=actor)
-        return 201, hypothesis_read(item)
-    return execute_write(actor=actor, idempotency_key=idempotency_key, payload=payload, request_name="HypothesisCreate", path="/api/v1/hypotheses", operation=operation)
+        return 201, item
+    return execute_write(actor=actor, idempotency_key=idempotency_key, payload=payload, request_name="HypothesisCreate", path="/api/v1/hypotheses", operation=operation,
+                         model=HypothesisVersion, render=hypothesis_read, guard=guard_hypothesis_context, check_saved=check_hypothesis_context, scoped=scoped, mark_created=True)
 
 
-def correct_hypothesis(*, actor, hypothesis_id, idempotency_key, payload):
+def correct_hypothesis(*, actor, hypothesis_id, idempotency_key, payload, scoped=False):
+    def guard(scope, proposal):
+        correction_target(scope, Hypothesis, hypothesis_id, proposal['expected_latest_version'], check_hypothesis_context)
+        guard_hypothesis_context(scope, proposal)
+
     def operation(p):
         record, old = latest(Hypothesis, hypothesis_id, lock=True)
         check_expected(record, p)
-        idea, case, classified = resolve_context(p)
+        idea, case, classified, intake = _screening(actor, p, old)
+        prior_intake = IntakeHypothesisBinding.objects.filter(hypothesis_version=old).first()
         old_origin = edge(old, "IdeaHypothesis")
         old_case = edge(old, "HypothesisInvestigation")
         changed = change_paths(old.fields, p["fields"], "/fields/")
@@ -174,28 +229,31 @@ def correct_hypothesis(*, actor, hypothesis_id, idempotency_key, payload):
             ("origin_rationale", old_origin.rationale, p["origin_rationale"]),
             ("investigation_version_id", old_case.investigation_version_id, case.pk),
             ("idea_family_binding", old_origin.idea_family_version_id, classified.pk if classified else None),
+            ("intake_version_id", prior_intake.intake_version_id if prior_intake else None, intake.pk if intake else None),
         ):
             if before != after:
                 changed.append("/" + key)
         if not changed:
-            return 200, hypothesis_read(old)
+            return 200, old
         item = append(HypothesisVersion, actor=actor, record=record, predecessor=old, fields=p["fields"],
                       correction_reason=p["correction_reason"], changed_fields=sorted(changed))
         bind_context(actor=actor, payload=p, idea=idea, case=case, classified=classified, item=item, predecessor=old)
+        _bind_screening(item, intake)
         record_initial_impacts(item, actor=actor)
-        return 201, hypothesis_read(item)
-    return execute_write(actor=actor, idempotency_key=idempotency_key, payload=payload, request_name="HypothesisCorrection", path=f"/api/v1/hypotheses/{hypothesis_id}/corrections", operation=operation)
+        return 201, item
+    return execute_write(actor=actor, idempotency_key=idempotency_key, payload=payload, request_name="HypothesisCorrection", path=f"/api/v1/hypotheses/{hypothesis_id}/corrections", operation=operation,
+                         model=HypothesisVersion, render=hypothesis_read, guard=guard, check_saved=check_hypothesis_context, scoped=scoped)
 
 
 def get_hypothesis(*, actor, hypothesis_id, version=None):
     require_actor(actor)
-    return hypothesis_read(latest(Hypothesis, hypothesis_id, version=version)[1])
+    scope = ReadScope(actor)
+    return hypothesis_read(scope.exact(Hypothesis, hypothesis_id, version), scope=scope)
 
 
 def get_hypothesis_history(*, actor, hypothesis_id):
     require_actor(actor)
-    record, _ = latest(Hypothesis, hypothesis_id)
-    return {"results": [hypothesis_read(item) for item in record.versions.order_by("version")]}
+    return _scoped_history(actor, ReadScope(actor).hypotheses(), hypothesis_id, hypothesis_read)
 
 
 def list_hypotheses(*, actor, query):
