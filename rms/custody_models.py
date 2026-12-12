@@ -4,8 +4,11 @@ from functools import partial
 from uuid import uuid4
 
 from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
 from django.db import models
 from django.utils import timezone
+
+from .hypothesis_models import identifier
 
 
 class CustodyEnrollment(models.Model):
@@ -14,13 +17,28 @@ class CustodyEnrollment(models.Model):
     recorded_at = models.DateTimeField(default=timezone.now, editable=False)
 
 
+def configured_plans():
+    """Only an absent setting or an empty mapping means no enrolled fixtures."""
+    inventory = getattr(settings, "RMS_SYNTHETIC_STAGE_GATES", {})
+    if not isinstance(inventory, dict) or any(
+        not isinstance(key, str) or not key.strip() or not isinstance(value, dict) or not value
+        for key, value in inventory.items()
+    ):
+        raise ImproperlyConfigured("Invalid stage gate inventory. No enrollment applied.")
+    return inventory
+
+
+def initialize_custody():
+    # Validate before testing truthiness. False, null and [] must fail startup.
+    if configured_plans():
+        from django.core.management import call_command
+        call_command("protect_rms_plans")
+
+
 def protect_configured_plan(plan):
     # Run inside the transaction saving a new attempt or its evidence.
-    configured = getattr(settings, "RMS_SYNTHETIC_STAGE_GATES", {})
-    if not isinstance(configured, dict) or plan.public_id in configured:
+    if plan.public_id in configured_plans():
         CustodyEnrollment.objects.get_or_create(plan=plan)
-
-from .hypothesis_models import identifier
 
 
 class CustodyEvent(models.Model):

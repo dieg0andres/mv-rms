@@ -91,13 +91,27 @@ class CustodyTests(CustodyWorkflow, TestCase):
     def read_original(**context):
         return read_result(artifact=True, **context)
 
+    def test_malformed_inventory_never_enrolls_a_plan_or_starts_a_worker(self):
+        from django.core.exceptions import ImproperlyConfigured
+        from rms.custody_models import CustodyEnrollment, initialize_custody, protect_configured_plan
+        plan = self.result.run.plan_version.record
+        for bad in (False, None, 0, "", [], [plan.public_id], {plan.public_id: None}, {plan.public_id: {}}):
+            with self.subTest(inventory=bad), override_settings(RMS_SYNTHETIC_STAGE_GATES=bad):
+                with self.assertRaises(ImproperlyConfigured):
+                    initialize_custody()
+                with self.assertRaises(ImproperlyConfigured):
+                    protect_configured_plan(plan)
+                self.assertFalse(CustodyEnrollment.objects.exists())
+        with override_settings(RMS_SYNTHETIC_STAGE_GATES={}):
+            initialize_custody()
+            protect_configured_plan(plan)
+            self.assertFalse(CustodyEnrollment.objects.exists())
+
     def test_enrollment_survives_config_loss_without_any_receipt(self):
-        from django.core.management import call_command
-        from io import StringIO
-        from rms.custody_models import CustodyEnrollment
+        from rms.custody_models import CustodyEnrollment, initialize_custody
         with override_settings(RMS_SYNTHETIC_STAGE_GATES=self.settings_fixture):
-            for _ in range(2):
-                call_command("protect_rms_plans", stdout=StringIO())
+            initialize_custody()
+            initialize_custody()
         self.assertEqual(CustodyEnrollment.objects.count(), 1)
         self.assertFalse(CustodyEvent.objects.exists())
         with override_settings(RMS_SYNTHETIC_STAGE_GATES={}):
