@@ -2,19 +2,15 @@
 
 RMS is a private, server-rendered workspace for tracing research records back to their sources and exact saved versions. The current release uses invented data. Paperclip manages the engineering work and founder decisions. Django and Django REST Framework serve the browser and API from the same permission-checked services. PostgreSQL stores the records and their history.
 
-## Project status
-
-| Workflow | Where to find it |
-| --- | --- |
-| Record a source, develop a hypothesis and write a versioned Test Plan | Available on `master`, with a responsive research workspace, exact-version search and case handoffs. [Test Plans](https://github.com/dieg0andres/mv-rms/pull/5) · [Workspace](https://github.com/dieg0andres/mv-rms/pull/7) · [Search and handoffs](https://github.com/dieg0andres/mv-rms/pull/8) |
-| Register attempts, record results and evidence, and review a research case | The integrated Runs and Results candidate is awaiting independent verification. Its pull request identifies the exact revision, regression results and release status. [Integrated workflow](https://github.com/dieg0andres/mv-rms/pull/20) |
-| Screen an invented idea, check authority to advance it, and reconcile exported evidence | These Stage 2 components have separate reviewed implementations. Combined workflow verification follows acceptance of Runs and Results. [Intake and screening](https://github.com/dieg0andres/mv-rms/pull/15) · [Stage gates](https://github.com/dieg0andres/mv-rms/pull/13) · [Evidence and recovery](https://github.com/dieg0andres/mv-rms/pull/17) |
-
 ## Using the workspace
 
-The [researcher walkthrough](docs/RESEARCHER-WALKTHROUGH.md) follows one invented case from its source file to its Test Plan, then through a failed attempt, a retry and a result correction on a build with Runs and Results.
+The [integrated workspace](https://github.com/dieg0andres/mv-rms/pull/24) combines screening, cases, hypotheses, test plans, runs, evidence, review history and the founder dashboard. The scope is synthetic. The software records externally observed outcomes. It does not execute tests in a market, dispatch work, grant research rights or connect to a broker. Independent acceptance is tracked separately in Paperclip.
 
-Open **Workspace details** and read **Build** to identify the version serving your browser. The walkthrough names the links that appear on builds with Runs and Results.
+1. Open the private HTTPS address on an authorized device. With owner mode enabled the proxy identifies the owner, so there is no second sign-in. Workspace details shows the installed build.
+2. Start with an invented source. For a new example you created yourself, enter exactly `Invented for RMS` as the rights note to allow synthetic screening in owner mode. An explicit denial takes priority.
+3. Record an idea and its exact source contributions. Create a family and case, record what you checked for prior work, then open the idea for screening. Capture a lesson if you close it early.
+4. From a ready screening, draft a hypothesis and save a plan. Open an exact plan version to log an attempt. Record failures and retries separately. The [walkthrough](docs/RESEARCHER-WALKTHROUGH.md) covers corrections and evidence.
+5. Check the founder dashboard for the case pipeline and saved activity. Independent reviews, controlled exports and synthetic gate recording require separate authority. A historical release entry never authorizes execution.
 
 - **Home** shows the collections available to the signed-in user. Select a count to browse a collection or open the exact version of its latest addition. An unavailable count means the reader could not establish a total.
 - **Sources and Ideas** capture citations, rights notes, proposed mechanisms, and each source version's contribution to an idea. Corrections retain their predecessors.
@@ -57,6 +53,10 @@ python3 staging/build-release.py /absolute/path/to/new-package FULL_COMMIT_SHA F
 
 The package contains the product archive, checksums, a per-file inventory, Dockerfile, runtime adapter, and Compose template. The builder checks the Git tree and the runtime verifies the extracted files and static assets. The historical increment builders remain available for their original manifests.
 
-Operations deploys the application on the existing private VPS using its current Compose project, route, secret mounts, and PostgreSQL volume. Before applying a release, retain the previous app image and Compose configuration, inventory the database migration plan, and verify a local backup if the schema changes. Apply approved additive migrations once, update the application service, then compare its installed commit and tree against the reviewed package. Verify database health, the private authentication challenge, an authorized read, and the static assets. Roll back the application using the retained image and Compose configuration after checking schema compatibility. Never substitute the sample development settings for the installed private configuration.
+Operations deploys the application on the existing private VPS using its current Compose project, route, secret mounts, and PostgreSQL volume. Before applying a release, retain the previous app image and Compose configuration, inventory the database migration plan, and verify a local backup if the schema changes. Apply approved additive migrations once, update the application service, then compare its installed commit and tree against the reviewed package. Verify database health, denial without a trusted identity, an authorized read, and static assets. Roll back the application using the retained image and Compose configuration after checking schema compatibility. Never substitute the sample development settings for the installed private configuration.
+
+For single-owner access, only a loopback-bound service behind Tailscale Serve may trust its login header. Set `RMS_PRIVATE_LOGIN` privately to the authorized device owner’s login. Provision `rms-private-workspace` with an unusable password, no staff or administrator privileges and only the editor group. The database runtime role must be separate from the migration owner. Apply the dedicated database scripts in order, `scripts/rms-python/runtime-pgcrypto.sql` as database administrator and `runtime-grants.sql` as the ordinary owner with `rms_leaf=0013_custody_enrollment`. Check a restored copy first. Keep identity configuration, secrets, dumps and research outside Git.
+
+When configuring controlled evidence on an existing plan, stop serving requests and run `manage.py protect_rms_plans` under the new fixture configuration before reopening the workspace. The packaged adapter does this on startup. Enrollment persists for the stable plan and all versions, even if the fixture is later removed. The private workspace identity is always excluded from gate, custody and assurance roles.
 
 The [staging README](staging/README.md) documents the original private-host contract. Release receipts in [docs/verification](docs/verification) describe the specific candidates and environments in which the checks ran.

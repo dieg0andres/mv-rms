@@ -13,6 +13,7 @@ from .hypothesis_models import AUTHORITY_REFERENCE, ResearchVersion
 from .hypothesis_validation import HypothesisValidationError, validate_request
 from .models import IdempotencyRecord, IdeaVersion, SourceVersion
 from .permissions import has_rms_read_access, has_rms_write_access
+from .rr14_scope import ReadScope, authoring_scope, read_one
 from .services import (
     IdempotencyConflict, ResourceNotFound, ServiceError, StoredResponse,
     _lock_idempotency_key, _replay_or_conflict, canonical_json_bytes,
@@ -93,10 +94,13 @@ def append(model, *, actor, record, predecessor=None, changed_fields=(), **value
     return item
 
 
-def envelope(item):
+def envelope(item, *, scope=None):
     predecessor_id = None
     if item.corrects_version is not None:
-        predecessor_id = type(item).objects.get(record=item.record, version=item.corrects_version).public_id
+        previous = type(item).objects.filter(record=item.record, version=item.corrects_version)
+        if scope is not None:
+            previous = scope.versions(previous)
+        predecessor_id = previous.values_list('public_id', flat=True).first()
     return {
         "stable_id": item.record.public_id, "version_id": item.public_id,
         "version": item.version, "schema_version": item.schema_version,
@@ -104,8 +108,10 @@ def envelope(item):
         "recorded_at": wire(item.recorded_at), "classification": item.classification,
         "authority_reference": item.authority_reference, "state": item.state,
         "row_digest": item.row_digest, "impact_status": item.impact_status,
-        "corrects_version": item.corrects_version, "correction_reason": item.correction_reason,
-        "changed_fields": item.changed_fields, "supersedes_version_id": predecessor_id,
+        "corrects_version": item.corrects_version if predecessor_id else None,
+        "correction_reason": item.correction_reason if predecessor_id else None,
+        "changed_fields": item.changed_fields if predecessor_id or not item.corrects_version else [],
+        "supersedes_version_id": predecessor_id,
         "effective_at": None,
     }
 
@@ -137,29 +143,83 @@ def check_expected(record, payload):
         raise StaleVersion
 
 
-def execute_write(*, actor, idempotency_key, payload, request_name, path, operation):
+def execute_write(*, actor, idempotency_key, payload, request_name, path, operation,
+                  render, model, guard, check_saved, scoped=False, mark_created=False):
     require_actor(actor, write=True)
+    scope = authoring_scope(actor, required=scoped)
+    if scope is not None and not scope.available:
+        raise ResourceNotFound
+    return _write_receipt(actor, idempotency_key, path, payload, request_name, validate_request,
+                          operation, scope, guard, model, check_saved, mark_created, render)
+
+
+def execute_event(*, actor, idempotency_key, payload, request_name, path, operation, validate):
+    """Screening, stage and custody events have their own preflight and small receipts."""
+    require_actor(actor, write=True)
+    return _write_receipt(actor, idempotency_key, path, payload, request_name, validate, operation)
+
+
+def _write_receipt(actor, idempotency_key, path, payload, request_name, validate, operation,
+                   scope=None, guard=None, model=None, check_saved=None, mark_created=False, render=None):
     if not isinstance(idempotency_key, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", idempotency_key):
         field_error("/Idempotency-Key", "invalid_format")
-    normalized = validate_request(request_name, payload)
-    # Actor scopes the storage key; actor/method/route/canonical original payload
-    # bind reuse. Replays preserve the exact originally serialized bytes/status.
+    normalized = validate(request_name, payload)
     actor_id = str(actor.pk)
     key = "HN:" + hashlib.sha256(canonical_json_bytes([actor_id, idempotency_key])).hexdigest()
     digest = hashlib.sha256(canonical_json_bytes({"actor": actor_id, "method": "POST", "path": path, "payload": payload})).hexdigest()
     with transaction.atomic():
         lock_lineage()
+        if scope is not None:
+            guard(scope, normalized)
         _lock_idempotency_key(key)
-        replay = _replay_or_conflict(key, digest)
-        if replay is not None:
-            return replay
-        status, representation = operation(normalized)
-        body = canonical_json_bytes(representation)
+        if scope is None:
+            replay = _replay_or_conflict(key, digest)
+            if replay is not None:
+                return replay
+        else:
+            receipt = IdempotencyRecord.objects.filter(key=key).first()
+            if receipt is not None:
+                if receipt.request_sha256 != digest:
+                    raise IdempotencyConflict
+                result = saved_version(scope, receipt, path, model)
+                check_saved(scope, result)
+                return StoredResponse(receipt.response_status, canonical_json_bytes({'saved': True}))
+        status, item = operation(normalized)
+        identity = item.record.public_id if model else item["stable_id"]
+        if scope is not None:
+            if mark_created:
+                identity = 'scoped:' + identity
+            body = canonical_json_bytes({'version_id': item.public_id})
+        else:
+            body = canonical_json_bytes(render(item) if model else item)
         IdempotencyRecord.objects.create(
             key=key, request_method="POST", request_path=path, request_sha256=digest,
-            response_status=status, response_identity=representation["stable_id"], response_bytes=body,
+            response_status=status, response_identity=identity, response_bytes=body,
         )
-        return StoredResponse(status, body)
+        return StoredResponse(status, body if scope is None else canonical_json_bytes({'saved': True}))
+
+
+def saved_version(scope, receipt, path, model):
+    if receipt.request_path != path or receipt.request_method != 'POST' or receipt.response_status not in (200, 201):
+        raise ResourceNotFound
+    try:
+        binding = json.loads(bytes(receipt.response_bytes))
+        version_id = binding['version_id']
+        if not isinstance(version_id, str) or not version_id or len(version_id) > 128:
+            raise ValueError
+    except (ValueError, TypeError, KeyError, RecursionError) as error:
+        raise ResourceNotFound from error
+    identity = receipt.response_identity.removeprefix('scoped:')
+    if binding.get('stable_id', identity) != identity:
+        raise ResourceNotFound
+    if path.endswith('/corrections') and path.split('/')[-2] != identity:
+        raise ResourceNotFound
+    return read_one(scope.versions(model.objects.all()), record__public_id=identity, public_id=version_id)
+
+
+def require_version(queryset, item):
+    if not queryset.filter(pk=item.pk).exists():
+        raise ResourceNotFound
 
 
 def change_paths(before, after, prefix=""):
@@ -176,13 +236,14 @@ def paginated(*, actor, model, query, route, render, filter_queryset=None):
     query = validate_request("ListQuery", query)
     if route != "hypotheses" and "originating_idea_id" in query:
         field_error("/originating_idea_id", "unknown_field")
-    qs = visible(model).order_by("-created_at", "public_id")
+    scope = ReadScope(actor)
+    qs = scope.heads(visible(model)).order_by("-created_at", "public_id")
     if filter_queryset:
         qs = filter_queryset(qs, query)
     count = qs.count()
     start = (query["page"] - 1) * query["page_size"]
     selected = [] if start >= count else qs[start:start + query["page_size"]]
-    results = [render(record.versions.get(version=record.latest_version)) for record in selected]
+    results = [render(scope.exact(model, record.public_id, record.latest_version), scope=scope) for record in selected]
     def page_link(page):
         from urllib.parse import urlencode
         return f"/api/v1/{route}?" + urlencode({**query, "page": page})

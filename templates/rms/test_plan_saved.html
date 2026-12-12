@@ -1,0 +1,8 @@
+{% extends "rms/base.html" %}
+{% block title %}Draft saved — RMS{% endblock %}
+{% block content %}
+<h1>Draft saved</h1>
+{% if private_workspace %}<p>Your draft is available in Test Plans.</p>{% else %}
+<p>The draft appears in the Test Plans list only after the fixture custodian grants read access.</p>{% endif %}
+<p><a href="{% url 'rms-test-plan-list' %}">Go to Test Plans</a></p>
+{% endblock %}

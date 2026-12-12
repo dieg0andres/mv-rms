@@ -1,0 +1,12 @@
+{% extends "rms/base.html" %}
+{% block title %}Saved · RMS{% endblock %}
+{% block content %}
+<h1>Saved</h1>
+{% if private_workspace %}
+  <p>Your record is available in the workspace.</p>
+  <p><a href="/research-context">Research cases and families</a> · <a href="/hypotheses">Hypotheses</a></p>
+{% else %}
+  <p>Use the scoped selections to find records you are authorized to read.</p>
+{% endif %}
+<p><a href="/">Return to RMS</a></p>
+{% endblock %}

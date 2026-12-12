@@ -21,7 +21,7 @@ from tests.django_hypothesis_frontend_integration_tests import invented_actor
 
 
 class MissingReferenceInputTests(SimpleTestCase):
-    """404 failure input belongs to the editor; stored reference data does not."""
+    """A missing or revoked reference denies the whole form without echoing a draft."""
 
     def setUp(self):
         from rms.navigation_views import read_navigation_schema
@@ -62,7 +62,7 @@ class MissingReferenceInputTests(SimpleTestCase):
             ("hypothesis", "/hypotheses/new", "InvestigationCreate", case, "Own unfinished case", "create_case"),
         ]
 
-    def test_every_save_and_revision_missing_reference_preserves_input_without_reference_reads(self):
+    def test_every_save_and_revision_missing_reference_withholds_input_without_reference_reads(self):
         from rms.navigation_views import flatten_input
         from rms.hypothesis_validation import validate_request
         for kind, path, schema_name, payload, text, operation in self.payloads():
@@ -82,23 +82,14 @@ class MissingReferenceInputTests(SimpleTestCase):
                 response.render()
                 html = response.content.decode()
                 self.assertEqual(response.status_code, 404)
-                self.assertIn(text, html)
-                self.assertIn('value="own-original-header-key"', html)
-                self.assertIn("No new save confirmed", html)
-                self.assertIn("data-error-summary", html)
-                self.assertIn('href="/"', html)
-                self.assertNotIn("PRIVATE reference diagnostic", html)
-                self.assertIsNone(response.context_data["idea"])
-                self.assertNotIn("selected_classification", response.context_data)
+                for private in (text, "own-original-header-key", "own-form-key", "PRIVATE reference diagnostic",
+                                "Own unfinished Hypothesis alongside context", "ownInput()", "data-record-form", self.uuid):
+                    self.assertNotIn(private, html)
+                self.assertNotIn("Location", response)
                 self.assertEqual(response["Cache-Control"], "private, no-store")
                 service.assert_called_once()
                 self.assertIn(service.call_args.args[1], ("create", "correct"))
                 reference.assert_not_called()
-                if prefix:
-                    self.assertIn("Own unfinished Hypothesis alongside context", html)
-                if schema_name.startswith("Hypothesis"):
-                    self.assertIn("&lt;/textarea&gt;&lt;script&gt;ownInput()&lt;/script&gt;", html)
-                    self.assertNotIn("<script>ownInput()", html)
 
     def test_authentication_and_role_failure_still_denies_without_form_or_input(self):
         from rms.navigation_views import flatten_input
@@ -142,7 +133,7 @@ class DirectorIntegrationTests(SimpleTestCase):
         self.addCleanup(fixture.doCleanups)
         seed = fixture.factory.get("/hypotheses/new")
         token = get_token(seed)
-        for origin, status in (("https://private.example.invalid:4443", 303), ("https://other.example.invalid:4443", 403)):
+        for origin, status in (("https://private.example.invalid:4443", 201), ("https://other.example.invalid:4443", 403)):
             data = {**flatten_input(fixture.create_payload()), "csrfmiddlewaretoken": token, "idempotency_key": "invented-origin-check"}
             request = fixture.factory.post("/hypotheses/new", data, HTTP_HOST="localhost", HTTP_ORIGIN=origin)
             request._dont_enforce_csrf_checks = False
@@ -151,7 +142,10 @@ class DirectorIntegrationTests(SimpleTestCase):
             with self.subTest(origin=origin), patch.object(hypothesis_services, "create_hypothesis", return_value=StoredResponse(201, json.dumps(fixture.record).encode())) as save:
                 response = resolve(request.path).func(request)
                 self.assertEqual(response.status_code, status)
-                self.assertEqual(save.called, status == 303)
+                self.assertEqual(save.called, status == 201)
+                if save.called:
+                    self.assertIs(save.call_args.kwargs["scoped"], True)
+                    self.assertNotIn("Location", response)
 
     @override_settings(RMS_DEPLOYED_COMMIT="a" * 40)
     def test_navigation_uses_the_validated_runtime_release_identity(self):

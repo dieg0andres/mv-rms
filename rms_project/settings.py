@@ -15,7 +15,8 @@ INSTALLED_APPS = [
     "rest_framework",
     "rms.apps.RmsConfig",
 ]
-MIDDLEWARE = []
+MIDDLEWARE = ['rms.rr14_scope.scope_response']
+RMS_RR14_SCOPE_FILE = os.environ.get('RMS_RR14_SCOPE_FILE', '')
 ROOT_URLCONF = "rms_project.urls"
 TEMPLATES = [{"BACKEND": "django.template.backends.django.DjangoTemplates", "DIRS": [BASE_DIR / "templates"], "APP_DIRS": True, "OPTIONS": {"context_processors": []}}]
 WSGI_APPLICATION = "rms_project.wsgi.application"
@@ -49,3 +50,12 @@ REST_FRAMEWORK = {
     "EXCEPTION_HANDLER": "rms.api.exception_handler",
     "UNAUTHENTICATED_USER": None,
 }
+
+# The private adapter maps the owner's existing tailnet identity to one
+# non-administrative editor. Other deployments retain ordinary scoped access.
+RMS_PRIVATE_LOGIN = os.environ.get("RMS_PRIVATE_LOGIN", "").strip()
+RMS_PRIVATE_EDITOR = "rms-private-workspace"
+if RMS_PRIVATE_LOGIN:
+    REST_FRAMEWORK["DEFAULT_AUTHENTICATION_CLASSES"] = ["rms.private_workspace.PrivateWorkspaceAuthentication"]
+    CSRF_COOKIE_SECURE = True
+    CSRF_COOKIE_SAMESITE = "Strict"

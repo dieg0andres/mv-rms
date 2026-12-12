@@ -400,7 +400,7 @@ class SelectionResultsTests(DatabaseDeniedCase):
 
 
 class InterfaceCompatibilityTests(DatabaseDeniedCase):
-    def test_successor_adds_only_selection_and_keeps_exact_contract(self):
+    def test_selection_intake_and_scoped_receipts_preserve_the_prior_read_contract(self):
         self.assertEqual(SCHEMA["x-interface-version"], "1.2")
         self.assertEqual(SCHEMA["$id"], "urn:mv-rms:RMS-HN-API-1:1.2")
         self.assertEqual(SCHEMA["x-schema-version"], "1.0")
@@ -411,7 +411,21 @@ class InterfaceCompatibilityTests(DatabaseDeniedCase):
         for added in ("SelectionQuery", "SourceSelection", "IdeaSelection", "SourceSelectionList", "IdeaSelectionList"):
             del prior_defs[added]
         prior_defs["Error"]["properties"]["error"]["properties"]["code"]["enum"].remove("selection_unavailable")
-        prior_contract = {"x-authority": SCHEMA["x-authority"], "x-endpoints": SCHEMA["x-endpoints"][:24], "$defs": prior_defs}
+        self.assertEqual(prior_defs.pop("Saved"), {"type": "object", "additionalProperties": False,
+                         "required": ["saved"], "properties": {"saved": {"const": True}}})
+        for definition in ("HypothesisCreate", "HypothesisCorrection", "HypothesisRead"):
+            item = prior_defs[definition]
+            if definition == "HypothesisRead":
+                item = item["allOf"][1]
+            self.assertEqual(item["properties"].pop("intake_version_id"),
+                             {"type": "string", "pattern": "^INTV-[0-9a-f-]{36}$", "maxLength": 41})
+        endpoints = deepcopy(SCHEMA["x-endpoints"][:24])
+        for endpoint in endpoints:
+            if endpoint["method"] == "POST":
+                self.assertEqual(endpoint["response"], "Saved")
+                kind = endpoint["request"].removesuffix("Create").removesuffix("Correction")
+                endpoint["response"] = "AssociationRead" if kind == "IdeaFamily" else kind + "Read"
+        prior_contract = {"x-authority": SCHEMA["x-authority"], "x-endpoints": endpoints, "$defs": prior_defs}
         canonical = json.dumps(prior_contract, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
         self.assertEqual(hashlib.sha256(canonical).hexdigest(), "b0ded5b90e4a4a2fc5ce99754221094b2971171765ec0dd623594a9b5807f5c2")
         contract = Path("docs/RMS_HYPOTHESIS_DESIGN_CONTRACT_V1_0.md").read_bytes()

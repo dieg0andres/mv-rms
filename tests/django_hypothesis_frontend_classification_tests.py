@@ -107,7 +107,7 @@ class ClassificationFrontendTests(SimpleTestCase):
             self.assertEqual(controls[path], value)
         self.assertIn(self.classification["from"]["version_id"], self.render(response))
 
-    def test_correction_success_api_browser_payload_parity_and_exact_redirect(self):
+    def test_correction_success_api_browser_payload_parity_and_scoped_receipt(self):
         payload = revision_snapshot("classification", self.classification)
         payload["correction_reason"] = "Invented next correction"
         stored = StoredResponse(201, json.dumps(self.classification).encode())
@@ -120,15 +120,18 @@ class ClassificationFrontendTests(SimpleTestCase):
             api = hypothesis_api.ResearchRecordView.as_view(resource="idea-family-associations", action="correction")(request, record_id=self.identity)
             self.assertEqual(save.call_args.kwargs, browser_args)
         self.assertEqual(validate_request("IdeaFamilyCorrection", browser_args["payload"]), validate_request("IdeaFamilyCorrection", payload))
-        self.assertEqual(response.status_code, 303)
+        self.assertIs(browser_args["scoped"], True)
+        self.assertEqual(response.status_code, 201)
         self.assertEqual(api.status_code, 201)
-        self.assertEqual(response["Location"], "/idea-family-associations/" + self.identity + "/versions/2")
+        self.assertNotIn("Location", response)
+        self.assertNotIn(self.identity, self.render(response))
 
     def test_correction_conflict_and_validation_keep_losing_input_and_focus(self):
         payload = revision_snapshot("classification", self.classification)
         payload["rationale"] = "Invented losing <script>text</script>"
         for error, status in ((StaleVersion(), 409), (HypothesisValidationError([{"path": "/rationale", "code": "invalid", "message": "Invented server rationale error"}]), 400)):
-            with self.subTest(status=status), patch.object(services, "correct_idea_family_association", side_effect=error):
+            with self.subTest(status=status), patch.object(services, "correct_idea_family_association", side_effect=error), patch.object(
+                    services, "get_idea_family_association", return_value=self.classification):
                 response = self.submit(payload, kind="classification", record_id=self.identity)
                 html = self.render(response)
                 self.assertEqual(response.status_code, status)
@@ -188,15 +191,18 @@ class ClassificationFrontendTests(SimpleTestCase):
         self.assertFalse(response.context_data["confirm_first_family"])
         self.assertIn("Unfinished invented case", self.render(response))
 
-    def test_lookup_or_selection_failure_retains_every_draft_binding_and_input(self):
+    def test_lookup_denial_withholds_draft_and_recoverable_errors_preserve_input(self):
         for error, status in ((ResourceNotFound(), 404), (DatabaseError(), 503), (StaleVersion(), 409)):
             with self.subTest(status=status), patch.object(services, "get_idea_family_for_idea", side_effect=error):
                 payload = self.create_payload()
                 response = self.submit(payload, operation="lookup_classification")
                 self.assertEqual(response.status_code, status)
                 html = self.render(response)
-                self.assertIn(payload["idea_family_binding"]["association_version_id"], html)
-                self.assertIn(payload["fields"]["title"], html)
+                for value in (payload["idea_family_binding"]["association_version_id"], payload["fields"]["title"]):
+                    if status == 404:
+                        self.assertNotIn(value, html)
+                    else:
+                        self.assertIn(value, html)
                 self.assertNotIn('value="adopt_classification"', html)
 
     def test_explicit_selection_invalid_version_does_not_read_or_drop_input(self):
@@ -223,7 +229,8 @@ class ClassificationFrontendTests(SimpleTestCase):
         with patch.object(services, "get_idea_family_association", side_effect=DatabaseError):
             response = RecordDetailPage.as_view(kind="classification")(self.request(), record_id=self.identity)
         self.assertEqual(response.status_code, 503)
-        with patch.object(services, "correct_idea_family_association", side_effect=InventedIntegrityError):
+        with patch.object(services, "correct_idea_family_association", side_effect=InventedIntegrityError), patch.object(
+                services, "get_idea_family_association", return_value=self.classification):
             response = self.submit(revision_snapshot("classification", self.classification), kind="classification", record_id=self.identity)
         self.assertEqual(response.status_code, 503)
         self.assertFalse(response.context_data["conflict"])
