@@ -23,6 +23,11 @@ from django.contrib.auth import authenticate
 from django.core.wsgi import get_wsgi_application
 from request_policy import trusted_owner, unsafe_request_allowed
 
+# Persist protection before accepting traffic when an operator enables fixtures
+# on existing records. Missing plans or failed enrollment prevent startup.
+if getattr(settings, 'RMS_SYNTHETIC_STAGE_GATES', {}):
+    from django.core.management import call_command
+    call_command('protect_rms_plans')
 application = get_wsgi_application()
 
 

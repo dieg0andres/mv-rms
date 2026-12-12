@@ -28,6 +28,11 @@ class PrivateWorkspaceAuthentication(BaseAuthentication):
         return user, None
 
 
+def is_owner_identity(actor):
+    """The reserved workspace account can never be an independent operator."""
+    return getattr(actor, "username", None) == settings.RMS_PRIVATE_EDITOR
+
+
 def is_private_editor(actor):
     return bool(settings.RMS_PRIVATE_LOGIN and getattr(actor, "rms_private_workspace", False)
                 and actor.get_username() == settings.RMS_PRIVATE_EDITOR)

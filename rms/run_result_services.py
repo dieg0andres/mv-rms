@@ -6,6 +6,7 @@ import re
 
 from django.db import transaction
 
+from .custody_models import protect_configured_plan
 from .models import IdempotencyRecord
 from .permissions import has_rms_write_access
 from .research_context_common import StaleVersion, require_actor, wire
@@ -221,6 +222,7 @@ def _write(actor, plan_id, version_id, run_id, key, payload, suffix, operation):
         replay = _replay_or_conflict(storage_key, request_digest)
         if replay is not None:
             return replay
+        protect_configured_plan(run.plan_version.record)
         identity, response = operation(run)
         data = canonical_json_bytes(response)
         IdempotencyRecord.objects.create(key=storage_key, request_method='POST', request_path=path,

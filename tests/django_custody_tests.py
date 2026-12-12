@@ -91,6 +91,20 @@ class CustodyTests(CustodyWorkflow, TestCase):
     def read_original(**context):
         return read_result(artifact=True, **context)
 
+    def test_enrollment_survives_config_loss_without_any_receipt(self):
+        from django.core.management import call_command
+        from io import StringIO
+        from rms.custody_models import CustodyEnrollment
+        with override_settings(RMS_SYNTHETIC_STAGE_GATES=self.settings_fixture):
+            for _ in range(2):
+                call_command("protect_rms_plans", stdout=StringIO())
+        self.assertEqual(CustodyEnrollment.objects.count(), 1)
+        self.assertFalse(CustodyEvent.objects.exists())
+        with override_settings(RMS_SYNTHETIC_STAGE_GATES={}):
+            self.assert_byte_reads_denied(self.editor, ResourceNotFound, 404)
+        with self.assertRaises(DatabaseError), transaction.atomic():
+            CustodyEnrollment.objects.all().delete()
+
     def test_both_byte_paths_require_the_same_current_export(self):
         outsider = get_user_model().objects.create_user('invented-byte-outsider')
         outsider.groups.add(Group.objects.get(name='editor'))

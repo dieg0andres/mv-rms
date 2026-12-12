@@ -6,6 +6,7 @@ from datetime import datetime
 from django.conf import settings
 from django.utils.timezone import is_aware, now
 
+from .private_workspace import is_owner_identity
 from .research_context_common import Forbidden, wire
 from .research_context_services import edge
 from .run_result_models import RunRetry
@@ -84,6 +85,8 @@ def _independent(actor_id, result):
 
 
 def require_capability(action, actor, result):
+    if is_owner_identity(actor):
+        raise Forbidden
     grants = getattr(settings, 'RMS_SYNTHETIC_ASSURANCE_GRANTS', {})
     expires_at = grants.get(grant_key(actor, result, action)) if isinstance(grants, Mapping) else None
     if not isinstance(expires_at, datetime) or not is_aware(expires_at) or expires_at <= now():

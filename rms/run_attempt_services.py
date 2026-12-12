@@ -3,6 +3,7 @@ import re
 
 from django.db import transaction
 
+from .custody_models import protect_configured_plan
 from .models import IdempotencyRecord
 from .research_context_common import require_actor, wire
 from .rr14_scope import ReadScope, read_one
@@ -99,6 +100,7 @@ def _create_attempt(actor, plan_version, fields):
         field.attname: wire(getattr(attempt, field.attname))
         for field in attempt._meta.concrete_fields if field.name != 'row_digest'
     })
+    protect_configured_plan(plan_version.record)
     attempt.save(force_insert=True)
     return attempt
 

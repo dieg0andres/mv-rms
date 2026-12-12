@@ -139,8 +139,8 @@ manage migrate rms 0011_run_event_evidence --noinput --verbosity 0
 grants "$source_db" 0011_run_event_evidence
 before_evidence "$source_db" > "$out/after-0011.tsv"
 cmp "$out/before-0011.tsv" "$out/after-0011.tsv"
-manage migrate rms 0012_research_workspace --noinput --verbosity 0
-grants "$source_db" 0012_research_workspace
+manage migrate rms 0013_custody_enrollment --noinput --verbosity 0
+grants "$source_db" 0013_custody_enrollment
 export RMS_RR14_SCOPE_FILE="$out/source-scope.json"
 check "$owner" "$source_db" scope "$out/plan.json" > "$RMS_RR14_SCOPE_FILE"
 check "$runtime" "$source_db" readiness 200
@@ -151,7 +151,7 @@ snapshot "$source_db" all > "$out/source.tsv"
 SECONDS=0
 "$bin/pg_restore" -w --single-transaction --exit-on-error --no-owner --no-acl -U "$owner" -d "$restore_db" "$out/synthetic.dump"
 crypto "$restore_db"
-grants "$restore_db" 0012_research_workspace
+grants "$restore_db" 0013_custody_enrollment
 inventory "$restore_db" > "$out/restore-inventory.tsv"
 cmp "$out/source-inventory.tsv" "$out/restore-inventory.tsv"
 snapshot "$restore_db" all > "$out/restore.tsv"
@@ -162,4 +162,4 @@ cmp "$out/source-scope.json" "$RMS_RR14_SCOPE_FILE"
 check "$runtime" "$restore_db" restore "$out/plan.json" "$out/replay.json" "$owner"
 check "$runtime" "$restore_db" assurance_restore "$out/assurance.json" "$owner"
 check "$runtime" "$restore_db" event_evidence_restore "$out/event-evidence.json"
-printf 'PASS PostgreSQL 17: 0007 -> 0008 registration -> 0009 results -> 0010 assurance -> 0011 event evidence -> 0012 workspace, restore+grants+verification %ss\n' "$SECONDS"
+printf 'PASS PostgreSQL 17: 0007 -> 0008 registration -> 0009 results -> 0010 assurance -> 0011 event evidence -> 0013 workspace and custody enrollment, restore+grants+verification %ss\n' "$SECONDS"

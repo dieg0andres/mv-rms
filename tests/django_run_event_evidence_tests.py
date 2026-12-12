@@ -57,11 +57,12 @@ class RunEventEvidenceTests(Workflow, TestCase):
         self.assertEqual([history[1], history[2]], [unknown, resolved])
 
     def test_governed_result_policy_does_not_release_partial_event_bytes(self):
-        event = self.send_event('failed', evidence=self.invented_file)
         plan = self.plan['plan_id']
+        with self.settings(RMS_SYNTHETIC_STAGE_GATES={plan: {'custody': {'enabled': True}}}):
+            event = self.send_event('failed', evidence=self.invented_file)
         api = f"{self.route}/events/{event['event_id']}/evidence"
         page = reverse('rms-run-event-evidence', args=[plan, self.plan['plan_version_id'], self.run_id, event['event_id']])
-        with self.settings(RMS_SYNTHETIC_STAGE_GATES={plan: {'custody': {'enabled': True}}}):
+        with self.settings(RMS_SYNTHETIC_STAGE_GATES={}):
             for url in [api, page, page + '?download=1']:
                 response = self.client.get(url)
                 self.assertEqual(response.status_code, 404)

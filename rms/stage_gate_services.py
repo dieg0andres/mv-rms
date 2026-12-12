@@ -6,6 +6,7 @@ from django.conf import settings
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from .private_workspace import is_owner_identity
 from .run_attempt_services import _version
 from .intake_models import IntakeHypothesisBinding
 from .intake_services import authorize_hypothesis_intake
@@ -56,6 +57,8 @@ def _mapping(value):
 
 def _access(*, actor, plan_id, write=False):
     require_actor(actor, write=write)
+    if is_owner_identity(actor):
+        raise ResourceNotFound
     fixture = _mapping(_mapping(getattr(settings, "RMS_SYNTHETIC_STAGE_GATES", None)).get(plan_id))
     if not fixture:
         raise ResourceNotFound

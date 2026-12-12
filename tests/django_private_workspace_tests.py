@@ -1,4 +1,9 @@
 """Verify the opt-in owner mapping, live dashboard and default visibility boundaries."""
+from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from django.utils import timezone
 from django.conf import settings
 from django.contrib.auth.models import Group, User
 from django.test import RequestFactory, TestCase, override_settings
@@ -7,6 +12,11 @@ from rest_framework.test import APIClient
 
 from rms.private_workspace import PrivateWorkspaceAuthentication, private_editor
 from rms.rr14_scope import ReadScope
+from rms.research_context_common import Forbidden
+from rms.run_assurance_policy import grant_key, require_capability
+from rms.run_result_services import ResultIntegrityError
+from rms.stage_gate_services import can_view_gate, can_write_gate
+from rms.workspace_dashboard import saved_dashboard
 from staging.request_policy import trusted_owner
 from tests.django_run_result_tests import Workflow
 
@@ -44,6 +54,19 @@ class PrivateWorkspaceTests(Workflow, TestCase):
         self.owner.save()
         self.assertIsNone(private_editor())
 
+    def test_owner_cannot_be_granted_gate_custody_or_assurance_roles(self):
+        owner = self.owner
+        result = SimpleNamespace(pk="invented", row_digest="a" * 64)
+        gate = {"readers": [str(owner.pk)], "operators": [str(owner.pk)], "custody": {"enabled": True}}
+        grants = {grant_key(owner, result, action): timezone.now() + timedelta(hours=1)
+                  for action in ("review", "decision", "lesson")}
+        with self.settings(RMS_SYNTHETIC_STAGE_GATES={"sample": gate}, RMS_SYNTHETIC_ASSURANCE_GRANTS=grants):
+            self.assertFalse(can_view_gate(actor=owner, plan_id="sample"))
+            self.assertFalse(can_write_gate(actor=owner, plan_id="sample"))
+            for action in ("review", "decision", "lesson"):
+                with self.subTest(action=action), self.assertRaises(Forbidden):
+                    require_capability(action, owner, result)
+
     def test_private_editor_can_find_records_without_fixture_grants(self):
         self.setup_workflow("owner-flow", seed_read_scope=False)
         self.assertFalse(ReadScope(self.editor).plans().exists())
@@ -53,6 +76,8 @@ class PrivateWorkspaceTests(Workflow, TestCase):
         self.assertContains(self.client.get("/test-plans"), self.plan["plan_id"])
         run = self.register()
         self.complete(run)
+        with patch("rms.workspace_dashboard.read_saved_origins", side_effect=ResultIntegrityError):
+            self.assertEqual(saved_dashboard(self.owner), {"workspace_unavailable": True})
         dashboard = self.client.get("/founder-dashboard")
         self.assertContains(dashboard, "synthetic:owner-flow")
         self.assertContains(dashboard, "Completed")

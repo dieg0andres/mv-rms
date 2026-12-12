@@ -18,17 +18,17 @@ DO $$ BEGIN RAISE EXCEPTION 'Wrong target, owner, runtime role, or PostgreSQL ma
 
 SELECT COALESCE(max(name) = :'rms_leaf', false) AND :'rms_leaf' IN
     ('0007_test_plan_history_guards', '0008_run_attempts', '0009_run_results', '0010_run_assurance',
-     '0011_run_event_evidence', '0012_research_workspace')
+     '0011_run_event_evidence', '0013_custody_enrollment')
     AND (:'rms_leaf' NOT IN ('0010_run_assurance','0011_run_event_evidence') OR bool_or(name = '0009_run_results'))
     AND (:'rms_leaf' <> '0011_run_event_evidence' OR bool_or(name = '0010_run_assurance'))
-    AND (:'rms_leaf' <> '0012_research_workspace' OR count(DISTINCT name) FILTER (WHERE name IN
+    AND (:'rms_leaf' <> '0013_custody_enrollment' OR count(DISTINCT name) FILTER (WHERE name IN
         ('0007_test_plan_history_guards','0008_run_attempts','0008_research_intake','0009_run_results',
          '0009_intake_prior_rights','0010_run_assurance','0010_synthetic_gate_events','0011_custody',
          '0011_run_event_evidence','0012_research_workspace')) = 10) AS valid_leaf,
     bool_or(name = '0008_run_attempts') AS has_runs,
     bool_or(name = '0009_run_results') AS has_results,
     bool_or(name = '0010_run_assurance') AS has_assurance,
-    bool_or(name = '0012_research_workspace') AS has_workspace
+    bool_or(name = '0013_custody_enrollment') AS has_workspace
 FROM public.django_migrations WHERE app='rms' \gset
 \if :valid_leaf
 \else
@@ -96,7 +96,7 @@ DO $$ BEGIN RAISE EXCEPTION 'Unexpected effective assurance privileges or missin
 \if :has_workspace
 GRANT SELECT, INSERT ON public.rms_researchintake, public.rms_researchintakeversion,
     public.rms_intakesourceassessment, public.rms_intakehypothesisbinding,
-    public.rms_syntheticgateevent, public.rms_custodyevent TO :"runtime_role";
+    public.rms_syntheticgateevent, public.rms_custodyevent, public.rms_custodyenrollment TO :"runtime_role";
 GRANT UPDATE (latest_version) ON public.rms_researchintake TO :"runtime_role";
 SELECT bool_and(
     has_table_privilege(:'runtime_role', relation, 'SELECT')
@@ -115,6 +115,7 @@ FROM (VALUES
     ('public.rms_intakesourceassessment'::regclass, ARRAY['intake_graph','intake_immutable','intake_no_truncate']),
     ('public.rms_intakehypothesisbinding'::regclass, ARRAY['intake_graph','intake_immutable','intake_no_truncate']),
     ('public.rms_syntheticgateevent'::regclass, ARRAY['synthetic_gate_predecessor','synthetic_gate_immutable','synthetic_gate_no_truncate']),
+    ('public.rms_custodyenrollment'::regclass, ARRAY['enrollment_no_edit','enrollment_no_truncate']),
     ('public.rms_custodyevent'::regclass, ARRAY['custody_event_guard','custody_event_immutable','custody_event_no_truncate']),
     ('public.rms_runlifecycleevent'::regclass, ARRAY['rr_binding','rr_no_edit','rr_no_truncate']),
     ('public.rms_runresultversion'::regclass, ARRAY['rr_binding','rr_no_edit','rr_no_truncate'])

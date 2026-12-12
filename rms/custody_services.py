@@ -6,7 +6,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
-from .custody_models import CustodyEvent
+from .custody_models import CustodyEnrollment, CustodyEvent
 from .hypothesis_validation import HypothesisValidationError
 from .research_context_common import StaleVersion, execute_event, field_error, lock_lineage, require_actor, wire
 from .run_result_services import ResultIntegrityError, _run, _verify_result
@@ -37,10 +37,12 @@ def custody_access(actor, plan_id, *, write=False):
 
 
 def _custody_plan(plan_id):
-    fixture = _mapping(_mapping(getattr(settings, 'RMS_SYNTHETIC_STAGE_GATES', None)).get(plan_id))
     from .stage_gate_models import SyntheticGateEvent
-    # Removing the fixture cannot turn a recorded gate or custody history into open access.
-    return bool(fixture) or SyntheticGateEvent.objects.filter(
+    configured = getattr(settings, 'RMS_SYNTHETIC_STAGE_GATES', {})
+    if not isinstance(configured, dict) or plan_id in configured:
+        return True
+    # Legacy receipts remain authoritative even if no enrollment marker predates them.
+    return CustodyEnrollment.objects.filter(plan__public_id=plan_id).exists() or SyntheticGateEvent.objects.filter(
         plan_version__record__public_id=plan_id,
     ).exists() or CustodyEvent.objects.filter(
         result__run__plan_version__record__public_id=plan_id,

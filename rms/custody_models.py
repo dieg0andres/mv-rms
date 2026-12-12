@@ -3,7 +3,22 @@
 from functools import partial
 from uuid import uuid4
 
+from django.conf import settings
 from django.db import models
+from django.utils import timezone
+
+
+class CustodyEnrollment(models.Model):
+    """Persistent protection for all versions, even before the first export."""
+    plan = models.OneToOneField("TestPlan", primary_key=True, on_delete=models.PROTECT)
+    recorded_at = models.DateTimeField(default=timezone.now, editable=False)
+
+
+def protect_configured_plan(plan):
+    # Run inside the transaction saving a new attempt or its evidence.
+    configured = getattr(settings, "RMS_SYNTHETIC_STAGE_GATES", {})
+    if not isinstance(configured, dict) or plan.public_id in configured:
+        CustodyEnrollment.objects.get_or_create(plan=plan)
 
 from .hypothesis_models import identifier
 
